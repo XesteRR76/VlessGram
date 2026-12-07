@@ -1,0 +1,223 @@
+name: Linux & Arch Build (x86_64)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'core/**'
+      - 'packaging/arch/**'
+      - 'packaging/appimage/**'
+      - 'scripts/build_vlesscore_linux.sh'
+      - '.github/workflows/linux-build.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'core/**'
+      - 'packaging/arch/**'
+      - 'packaging/appimage/**'
+      - 'scripts/build_vlesscore_linux.sh'
+      - '.github/workflows/linux-build.yml'
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build-linux-and-arch:
+    name: Build VlessGram Linux AppImage & Arch Package
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_TAG: vlessgram:centos_env
+    steps:
+      - name: Free disk space on runner
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          swap-storage: true
+
+      - name: Checkout VlessGram repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Init desktop submodule recursively
+        run: |
+          git submodule sync -- desktop
+          git submodule update --init --recursive --depth 1 desktop || git submodule update --init --recursive desktop
+
+      - name: Install poetry and ccache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl xz-utils patchelf binutils file
+          curl -sSL https://install.python-poetry.org | python3 -
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl -sSL https://github.com/ccache/ccache/releases/download/v4.13.6/ccache-4.13.6-linux-x86_64-glibc.tar.xz \
+            | sudo tar xJ -C /usr/local/bin --strip-components=1 ccache-4.13.6-linux-x86_64-glibc/ccache
+          echo "CCACHE_DIR=${RUNNER_TEMP}/.tdesktop-cache" >> "$GITHUB_ENV"
+
+      - name: Generate centos_env Dockerfile
+        working-directory: desktop/Telegram/build/docker/centos_env
+        run: |
+          poetry install
+          DOCKERFILE=$(DEBUG= LTO= poetry run gen_dockerfile)
+          echo "$DOCKERFILE" > Dockerfile
+          rm -rf __pycache__
+
+      - name: Set up Docker Buildx
+        id: setup-buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Restore centos_env Docker cache
+        id: cache-libs
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/.buildx-cache
+          key: Linux-vlessgram-centos-${{ hashFiles('desktop/Telegram/build/docker/centos_env/**') }}
+          restore-keys: |
+            Linux-vlessgram-centos-
+
+      - name: Build centos_env Docker toolchain image
+        uses: docker/build-push-action@v6
+        with:
+          context: desktop/Telegram/build/docker/centos_env
+          load: true
+          tags: ${{ env.IMAGE_TAG }}
+          cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
+          cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
+
+      - name: Rotate buildx cache directory
+        run: |
+          rm -rf "${{ runner.temp }}/.buildx-cache"
+          if [[ -d "${{ runner.temp }}/.buildx-cache-new" ]]; then
+            mv "${{ runner.temp }}/.buildx-cache-new" "${{ runner.temp }}/.buildx-cache"
+          fi
+
+      - name: Build libvlesscore.so inside Rocky Linux 8 centos_env (glibc 2.28 compatible)
+        run: |
+          GO_VER="$(grep -E '^go ' core/go.mod | awk '{print $2}')"
+          mkdir -p "${RUNNER_TEMP}/go-dist"
+          curl -fsSL "https://go.dev/dl/go${GO_VER}.linux-amd64.tar.gz" -o "${RUNNER_TEMP}/go.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/go.tar.gz" -C "${RUNNER_TEMP}/go-dist"
+          rm -f "${RUNNER_TEMP}/go.tar.gz"
+
+          mkdir -p core/prebuilt/linux-x64 desktop/Telegram/ThirdParty/vlesscore
+          docker run --rm \
+            -u "$(id -u)" \
+            -e HOME=/tmp \
+            -e PATH="/opt/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            -v "${PWD}:/usr/src/vlessgram" \
+            -v "${RUNNER_TEMP}/go-dist/go:/opt/go:ro" \
+            "${{ env.IMAGE_TAG }}" \
+            /usr/src/vlessgram/scripts/build_vlesscore_linux.sh /usr/src/vlessgram/core/prebuilt/linux-x64
+
+          cp core/prebuilt/linux-x64/libvlesscore.so desktop/Telegram/ThirdParty/vlesscore/libvlesscore.so
+          cp core/include/vless_core.h desktop/Telegram/ThirdParty/vlesscore/vless_core.h
+          objdump -T desktop/Telegram/ThirdParty/vlesscore/libvlesscore.so | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 10
+
+      - name: Restore ccache for tdesktop
+        id: cache-tdesktop
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: Linux-tdesktop-${{ github.sha }}
+          restore-keys: Linux-tdesktop-
+
+      - name: Build VlessGram Desktop Release inside centos_env
+        id: build_desktop
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          mkdir -p dist "${CCACHE_DIR}"
+          if [[ -n "${TELEGRAM_API_ID:-}" && -n "${TELEGRAM_API_HASH:-}" ]]; then
+            API_ARGS="-D TDESKTOP_API_ID=${TELEGRAM_API_ID} -D TDESKTOP_API_HASH=${TELEGRAM_API_HASH}"
+            API_STATUS="CONFIGURED_FROM_SECRETS"
+          else
+            echo "::warning::TELEGRAM_API_ID / TELEGRAM_API_HASH secrets not set. Building with -DTDESKTOP_API_TEST=ON (test DC keys only)."
+            API_ARGS="-D TDESKTOP_API_TEST=ON"
+            API_STATUS="TEST_DC_API_TEST_NO_USER_SECRETS"
+          fi
+          {
+            echo "LINUX_API_KEYS=${API_STATUS}"
+          } > dist/linux-build-meta.txt
+
+          ccache -z || true
+          chmod +x desktop/Telegram/build/docker/centos_env/build.sh
+          docker run --rm \
+            -u "$(id -u)" \
+            -v "${PWD}/desktop:/usr/src/tdesktop" \
+            -v "${CCACHE_DIR}:/var/cache/ccache" \
+            -e CONFIG=Release \
+            -e CCACHE_SLOPPINESS=pch_defines,time_macros \
+            "${{ env.IMAGE_TAG }}" \
+            env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+              -D CMAKE_CONFIGURATION_TYPES=Release \
+              -D CMAKE_COMPILE_WARNING_AS_ERROR=OFF \
+              ${API_ARGS} \
+              -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
+              -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON \
+              -D VLESSCORE_LIB=/usr/src/tdesktop/Telegram/ThirdParty/vlesscore/libvlesscore.so \
+              -D VLESSCORE_INCLUDE_DIR=/usr/src/tdesktop/Telegram/ThirdParty/vlesscore
+
+          test -x desktop/out/Release/Telegram
+          readelf -d desktop/out/Release/Telegram | grep -E 'NEEDED|RUNPATH|RPATH'
+          ls -lh desktop/out/Release/Telegram
+
+      - name: Build Linux AppImage
+        run: |
+          chmod +x packaging/appimage/build_appimage.sh
+          ./packaging/appimage/build_appimage.sh \
+            --bin desktop/out/Release/Telegram \
+            --vlesscore core/prebuilt/linux-x64/libvlesscore.so \
+            --desktop-dir desktop \
+            --out dist/VlessGram-Linux-x86_64.AppImage
+          ls -lh dist/VlessGram-Linux-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./dist/VlessGram-Linux-x86_64.AppImage --version || true
+
+      - name: Build and verify Arch Linux package inside archlinux container
+        run: |
+          docker run --rm \
+            -v "${PWD}:/src" \
+            archlinux:latest \
+            bash -lc '
+              set -euo pipefail
+              pacman -Syu --noconfirm base-devel binutils ldd >/dev/null 2>&1 || pacman -Syu --noconfirm base-devel binutils
+              useradd -m builder
+              mkdir -p /build/pkgbuild /build/prebuilt /build/out
+              cp /src/packaging/arch/PKGBUILD /src/packaging/arch/vlessgram-launcher.sh /src/packaging/arch/vlessgram.desktop /build/pkgbuild/
+              cp /src/desktop/out/Release/Telegram /build/prebuilt/Telegram
+              cp /src/core/prebuilt/linux-x64/libvlesscore.so /build/prebuilt/libvlesscore.so
+              chown -R builder:builder /build
+              su - builder -c "cd /build/pkgbuild && VLESSGRAM_ROOT=/src VLESSGRAM_PREBUILT_DIR=/build/prebuilt PKGDEST=/build/out makepkg --nodeps --noconfirm"
+              PKG_FILE=$(find /build/out -maxdepth 1 -name "*.pkg.tar.zst" | head -n 1)
+              test -n "$PKG_FILE"
+              cp "$PKG_FILE" /src/dist/VlessGram-ArchLinux-x86_64.pkg.tar.zst
+              echo "=== Installing built Arch package in clean Arch container ==="
+              pacman -U --noconfirm /src/dist/VlessGram-ArchLinux-x86_64.pkg.tar.zst
+              test -x /usr/bin/vlessgram
+              test -x /usr/lib/vlessgram/Telegram
+              test -f /usr/lib/vlessgram/libvlesscore.so
+              test -f /usr/share/applications/org.vlessgram.desktop.desktop
+              echo "=== Verifying dynamic libraries on Arch ==="
+              LD_LIBRARY_PATH=/usr/lib/vlessgram ldd /usr/lib/vlessgram/Telegram
+              if LD_LIBRARY_PATH=/usr/lib/vlessgram ldd /usr/lib/vlessgram/Telegram | grep -q "not found"; then
+                echo "ERROR: unresolved shared library dependencies"
+                exit 1
+              fi
+            '
+          echo "LINUX_APPIMAGE_AND_ARCH_VERIFIED=true" >> dist/linux-build-meta.txt
+          ls -lh dist/
+
+      - name: Upload Linux AppImage & Arch Linux Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: VlessGram-Linux-x86_64
+          path: |
+            dist/VlessGram-Linux-x86_64.AppImage
+            dist/VlessGram-ArchLinux-x86_64.pkg.tar.zst
+            dist/linux-build-meta.txt
+          retention-days: 14

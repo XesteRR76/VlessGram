@@ -1,0 +1,60 @@
+name: Core Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'core/**'
+      - 'scripts/build_vlesscore_linux.sh'
+      - '.github/workflows/core-tests.yml'
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'scripts/build_vlesscore_linux.sh'
+      - '.github/workflows/core-tests.yml'
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  go-and-c-abi:
+    name: Go Unit/Race & C ABI Contract Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Run Go unit and race detector tests
+        working-directory: core
+        run: |
+          go version
+          go test -v -race ./... -count=1
+
+      - name: Build libvlesscore.so and run C++ C ABI contract tests
+        run: |
+          mkdir -p core/build dist
+          ./scripts/build_vlesscore_linux.sh core/build
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror \
+            -Icore/include \
+            core/tests/c_abi_test.cpp \
+            core/build/libvlesscore.so \
+            -Wl,-rpath,'$ORIGIN' \
+            -pthread \
+            -o core/build/c_abi_test
+          ./core/build/c_abi_test | tee dist/core-c-abi-report.txt
+          echo "CORE_TESTS=PASSED" > dist/core-tests-meta.txt
+          echo "GO_VERSION=$(go version)" >> dist/core-tests-meta.txt
+
+      - name: Upload core test report
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-report
+          path: |
+            dist/core-c-abi-report.txt
+            dist/core-tests-meta.txt
+          retention-days: 14

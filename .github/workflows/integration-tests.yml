@@ -1,0 +1,46 @@
+name: Integration Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'core/**'
+      - 'tests/**'
+      - '.github/workflows/integration-tests.yml'
+  pull_request:
+    paths:
+      - 'core/**'
+      - 'tests/**'
+      - '.github/workflows/integration-tests.yml'
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  docker-vless-matrix:
+    name: Docker Xray 4-Protocol Matrix & No-Relay Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Run full Docker Xray-core VLESS matrix and benchmarks
+        run: |
+          mkdir -p dist
+          chmod +x tests/integration/run_docker_tests.sh
+          ./tests/integration/run_docker_tests.sh | tee dist/integration-and-benchmark-report.txt
+          echo "INTEGRATION_TESTS=PASSED" > dist/integration-tests-meta.txt
+
+      - name: Upload integration & benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-report
+          path: |
+            dist/integration-and-benchmark-report.txt
+            dist/integration-tests-meta.txt
+          retention-days: 14

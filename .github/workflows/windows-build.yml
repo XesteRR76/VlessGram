@@ -1,0 +1,249 @@
+name: Windows Build (x86_64)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'core/**'
+      - 'packaging/windows/**'
+      - 'scripts/build_vlesscore_windows.*'
+      - '.github/workflows/windows-build.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'core/**'
+      - 'packaging/windows/**'
+      - 'scripts/build_vlesscore_windows.*'
+      - '.github/workflows/windows-build.yml'
+  workflow_dispatch:
+  workflow_call:
+
+jobs:
+  build-vlesscore-dll:
+    name: Cross-compile vlesscore.dll for Windows x64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Install MinGW-w64 cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+
+      - name: Build vlesscore.dll and inspect PE imports
+        run: |
+          mkdir -p dist/win-vlesscore
+          chmod +x scripts/build_vlesscore_windows.sh
+          ./scripts/build_vlesscore_windows.sh dist/win-vlesscore
+          cp core/include/vless_core.h dist/win-vlesscore/vless_core.h
+          x86_64-w64-mingw32-objdump -p dist/win-vlesscore/vlesscore.dll | grep "DLL Name:"
+          if x86_64-w64-mingw32-objdump -p dist/win-vlesscore/vlesscore.dll | grep -qiE "libwinpthread|libgcc_s|libstdc\+\+"; then
+            echo "ERROR: vlesscore.dll must not depend on non-system MinGW runtime DLLs"
+            exit 1
+          fi
+
+      - name: Upload vlesscore.dll bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-vlesscore-x64
+          path: dist/win-vlesscore/
+          retention-days: 2
+
+  build-windows-desktop:
+    name: Build VlessGram Windows x64 Installer & Portable ZIP
+    needs: [build-vlesscore-dll]
+    runs-on: windows-latest
+    env:
+      PREPARE_PATH: desktop/Telegram/build/prepare/prepare.py
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Clean up preinstalled software on C drive
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare C:\TBuild workspace layout
+        run: |
+          mkdir C:\TBuild
+          mklink /d %GITHUB_WORKSPACE%\TBuild C:\TBuild
+          echo TBUILD=C:\TBuild\VlessGram>>%GITHUB_ENV%
+          echo LibrariesPath=C:\TBuild\VlessGram\Libraries\win64>>%GITHUB_ENV%
+          echo ThirdPartyPath=C:\TBuild\VlessGram\ThirdParty>>%GITHUB_ENV%
+
+      - name: Checkout VlessGram into C:\TBuild\VlessGram
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          path: TBuild\VlessGram
+
+      - name: Init desktop submodule recursively
+        shell: bash
+        working-directory: /c/TBuild/VlessGram
+        run: |
+          git submodule sync -- desktop
+          git submodule update --init --recursive --depth 1 desktop || git submodule update --init --recursive desktop
+
+      - name: Download prebuilt vlesscore.dll
+        uses: actions/download-artifact@v4
+        with:
+          name: win-vlesscore-x64
+          path: C:\TBuild\VlessGram\core\prebuilt\windows-x64
+
+      - name: Extract Windows SDK version and configure build environment
+        shell: bash
+        working-directory: /c/TBuild/VlessGram
+        run: |
+          DOCPATH=desktop/docs/building-win.md
+          SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+
+          sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake || true
+
+          echo "$(sha256sum "$PREPARE_PATH" | awk '{ print $1 }')" > /tmp/CACHE_KEY.txt
+          echo "$SDK" >> /tmp/CACHE_KEY.txt
+          echo "CACHE_KEY=$(sha256sum /tmp/CACHE_KEY.txt | awk '{ print $1 }')" >> "$GITHUB_ENV"
+
+      - name: MSVC Native Tools Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+
+      - name: Configure NuGet sources
+        run: |
+          nuget sources Disable -Name "Microsoft Visual Studio Offline Packages" || exit 0
+          nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
+
+      - name: Restore ThirdParty cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ThirdPartyPath }}
+          key: Windows-x64-third-party-${{ env.CACHE_KEY }}
+          restore-keys: Windows-x64-third-party-
+
+      - name: Restore Libraries cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: Windows-x64-libs-${{ env.CACHE_KEY }}
+          restore-keys: Windows-x64-libs-
+
+      - name: Prepare tdesktop Windows Release libraries
+        run: |
+          set CARGO_INCREMENTAL=0
+          C:\TBuild\VlessGram\desktop\Telegram\build\prepare\win.bat silent
+
+      - name: Generate MSVC import library vlesscore.lib
+        run: |
+          set VDIR=C:\TBuild\VlessGram\core\prebuilt\windows-x64
+          lib.exe /def:"%VDIR%\vlesscore.def" /out:"%VDIR%\vlesscore.lib" /machine:x64 /nologo
+          mkdir C:\TBuild\VlessGram\desktop\Telegram\ThirdParty\vlesscore
+          copy /Y "%VDIR%\vlesscore.dll" C:\TBuild\VlessGram\desktop\Telegram\ThirdParty\vlesscore\vlesscore.dll
+          copy /Y "%VDIR%\vlesscore.lib" C:\TBuild\VlessGram\desktop\Telegram\ThirdParty\vlesscore\vlesscore.lib
+          copy /Y "%VDIR%\vless_core.h" C:\TBuild\VlessGram\desktop\Telegram\ThirdParty\vlesscore\vless_core.h
+
+      - name: Prune temporary library build artifacts before final build
+        shell: bash
+        run: |
+          bash "/c/TBuild/VlessGram/desktop/Telegram/build/prune_libraries.sh" "/c/TBuild/VlessGram/Libraries/win64" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+
+      - name: Resolve Telegram API build flags
+        shell: bash
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          mkdir -p /c/TBuild/VlessGram/dist
+          if [[ -n "${TELEGRAM_API_ID:-}" && -n "${TELEGRAM_API_HASH:-}" ]]; then
+            echo "TDESKTOP_BUILD_API=-D TDESKTOP_API_ID=${TELEGRAM_API_ID} -D TDESKTOP_API_HASH=${TELEGRAM_API_HASH}" >> "$GITHUB_ENV"
+            API_STATUS="CONFIGURED_FROM_SECRETS"
+          else
+            echo "::warning::TELEGRAM_API_ID / TELEGRAM_API_HASH secrets not set. Building with -DTDESKTOP_API_TEST=ON (test DC keys only)."
+            echo "TDESKTOP_BUILD_API=-D TDESKTOP_API_TEST=ON" >> "$GITHUB_ENV"
+            API_STATUS="TEST_DC_API_TEST_NO_USER_SECRETS"
+          fi
+          {
+            echo "WINDOWS_API_KEYS=${API_STATUS}"
+            echo "WINDOWS_SIGNING=UNSIGNED_NO_CERT_SECRET"
+          } > /c/TBuild/VlessGram/dist/windows-build-meta.txt
+
+      - name: Build VlessGram Desktop Release
+        run: |
+          cd /d C:\TBuild\VlessGram\desktop\Telegram
+          call configure.bat ^
+          %TDESKTOP_BUILD_API% ^
+          -D CMAKE_CONFIGURATION_TYPES=Release ^
+          -D CMAKE_COMPILE_WARNING_AS_ERROR=OFF ^
+          -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= ^
+          -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON ^
+          -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON ^
+          -D VLESSCORE_LIB=C:/TBuild/VlessGram/core/prebuilt/windows-x64/vlesscore.lib ^
+          -D VLESSCORE_INCLUDE_DIR=C:/TBuild/VlessGram/core/include
+
+          cmake --build ..\out --config Release --parallel 4
+
+      - name: Package Portable ZIP and Inno Setup Installer
+        shell: pwsh
+        run: |
+          $Root = "C:\TBuild\VlessGram"
+          $ReleasePath = "$Root\desktop\out\Release"
+          $VlessDll = "$Root\core\prebuilt\windows-x64\vlesscore.dll"
+          $Dist = "$Root\dist"
+
+          & "$Root\packaging\windows\bundle_portable.ps1" `
+            -ReleasePath $ReleasePath `
+            -VlessCoreDll $VlessDll `
+            -OutZip "$Dist\VlessGram-Windows-x86_64-Portable.zip"
+
+          $Iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $Iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $Iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $Iscc) {
+            choco install innosetup -y --no-progress
+            $Iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $Iscc)) {
+            throw "Inno Setup ISCC.exe not found"
+          }
+
+          & $Iscc `
+            "/DReleasePath=$ReleasePath" `
+            "/DVlessCoreDll=$VlessDll" `
+            "/DDesktopRoot=$Root\desktop" `
+            "/DOutputDirPath=$Dist" `
+            "$Root\packaging\windows\vlessgram_setup.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC failed with exit code $LASTEXITCODE"
+          }
+
+          Get-ChildItem $Dist
+          Add-Content -Path "$Dist\windows-build-meta.txt" -Value "WINDOWS_PACKAGING_VERIFIED=true"
+
+      - name: Upload Windows Installer & Portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: VlessGram-Windows-x86_64
+          path: |
+            C:\TBuild\VlessGram\dist\VlessGram-Windows-x86_64-Setup.exe
+            C:\TBuild\VlessGram\dist\VlessGram-Windows-x86_64-Portable.zip
+            C:\TBuild\VlessGram\dist\windows-build-meta.txt
+          retention-days: 14

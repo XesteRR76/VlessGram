@@ -1,0 +1,121 @@
+name: Release VlessGram
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+      prerelease:
+        description: 'Mark release as prerelease'
+        type: boolean
+        required: false
+        default: true
+
+jobs:
+  core-tests:
+    uses: ./.github/workflows/core-tests.yml
+
+  integration-tests:
+    uses: ./.github/workflows/integration-tests.yml
+
+  android-build:
+    uses: ./.github/workflows/android-build.yml
+    secrets: inherit
+
+  linux-build:
+    uses: ./.github/workflows/linux-build.yml
+    secrets: inherit
+
+  windows-build:
+    uses: ./.github/workflows/windows-build.yml
+    secrets: inherit
+
+  publish-release:
+    name: Assemble Checksums & Publish GitHub Release
+    needs: [core-tests, integration-tests, android-build, linux-build, windows-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository metadata
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Prepare release assets, SHA256SUMS.txt, and BUILD-INFO.txt
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          find release-artifacts -type f \( \
+            -name 'VlessGram-Android-arm64-v8a.apk' -o \
+            -name 'VlessGram-ArchLinux-x86_64.pkg.tar.zst' -o \
+            -name 'VlessGram-Linux-x86_64.AppImage' -o \
+            -name 'VlessGram-Windows-x86_64-Setup.exe' -o \
+            -name 'VlessGram-Windows-x86_64-Portable.zip' \
+          \) -exec cp {} release-assets/ \;
+
+          for req in \
+            VlessGram-Android-arm64-v8a.apk \
+            VlessGram-ArchLinux-x86_64.pkg.tar.zst \
+            VlessGram-Linux-x86_64.AppImage \
+            VlessGram-Windows-x86_64-Setup.exe \
+            VlessGram-Windows-x86_64-Portable.zip; do
+            if [[ ! -f "release-assets/${req}" ]]; then
+              echo "ERROR: Missing expected release artifact: ${req}"
+              ls -la release-assets/
+              exit 1
+            fi
+          done
+
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
+          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          GO_VER="$(grep -E '^go ' core/go.mod | awk '{print $2}')"
+          {
+            echo "VlessGram Build & Release Manifest"
+            echo "=================================="
+            echo "Tag: ${TAG_NAME}"
+            echo "Git Commit SHA: ${GITHUB_SHA}"
+            echo "Built At (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Go Version: ${GO_VER}"
+            echo "Embedded Xray-core: v26.11.9 (commit 676eaf66f8f05d4d558ee7a74b4736623d3feeb9)"
+            echo "Android Base: exteraGram v13.2.2 (org.vlessgram.android)"
+            echo "Desktop Base: Telegram Desktop v7.5.1 (VlessGram Desktop)"
+            echo ""
+            echo "=== Sub-job Metadata & Secret / Signing Disclosure ==="
+            find release-artifacts -name '*-meta.txt' -exec sh -c 'echo "--- $1 ---"; cat "$1"' _ {} \;
+            echo ""
+            echo "=== SHA256SUMS ==="
+            cat release-assets/SHA256SUMS.txt
+          } > release-assets/BUILD-INFO.txt
+
+          ls -lh release-assets/
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG_NAME="${{ inputs.tag || github.ref_name }}"
+          PRERELEASE_FLAG=""
+          if [[ "${{ inputs.prerelease }}" == "true" ]] || grep -qE "NO_USER_SECRETS|DEBUG_KEYSTORE_UNTRUSTED" release-assets/BUILD-INFO.txt; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" release-assets/* --clobber
+          else
+            gh release create "${TAG_NAME}" release-assets/* \
+              --title "VlessGram ${TAG_NAME}" \
+              --notes-file release-assets/BUILD-INFO.txt \
+              ${PRERELEASE_FLAG}
+          fi
