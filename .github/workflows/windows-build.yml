@@ -96,7 +96,7 @@ jobs:
 
       - name: Init desktop submodule recursively
         shell: bash
-        working-directory: /c/TBuild/VlessGram
+        working-directory: C:\TBuild\VlessGram
         run: |
           git submodule sync -- desktop
           git submodule update --init --recursive --depth 1 desktop || git submodule update --init --recursive desktop
@@ -109,7 +109,7 @@ jobs:
 
       - name: Extract Windows SDK version and configure build environment
         shell: bash
-        working-directory: /c/TBuild/VlessGram
+        working-directory: C:\TBuild\VlessGram
         run: |
           DOCPATH=desktop/docs/building-win.md
           SDK="$(grep "SDK version" "$DOCPATH" | sed -r 's/.*\*\*(.*)\*\* SDK version.*/\1/')"
