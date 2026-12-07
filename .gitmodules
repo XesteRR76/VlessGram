@@ -1,0 +1,8 @@
+[submodule "android"]
+	path = android
+	url = https://github.com/XesteRR76/exteraGram.git
+	branch = vlessgram
+[submodule "desktop"]
+	path = desktop
+	url = https://github.com/XesteRR76/tdesktop.git
+	branch = vlessgram
