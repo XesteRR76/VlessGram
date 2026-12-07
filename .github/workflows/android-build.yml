@@ -69,8 +69,9 @@ jobs:
           yes | "${SDKMANAGER}" --licenses >/dev/null || true
           "${SDKMANAGER}" --install \
             "platform-tools" \
-            "platforms;android-37" \
+            "platforms;android-37.0" \
             "build-tools;36.0.0" \
+            "cmake;4.1.2" \
             "ndk;29.0.14206865"
 
       - name: Set up Gradle cache
