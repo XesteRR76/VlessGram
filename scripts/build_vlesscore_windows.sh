@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE_DIR="${ROOT_DIR}/core"
 OUT_DIR="${1:-${CORE_DIR}/prebuilt/windows-x64}"
+mkdir -p "${OUT_DIR}"
+OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
 OUT_DLL="${OUT_DIR}/vlesscore.dll"
 OUT_DEF="${OUT_DIR}/vlesscore.def"
 OUT_LIB="${OUT_DIR}/vlesscore.lib"
@@ -12,8 +14,6 @@ if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
     echo "ERROR: x86_64-w64-mingw32-gcc not found for cross-compiling Windows DLL" >&2
     exit 1
 fi
-
-mkdir -p "${OUT_DIR}"
 
 echo "==> Cross-compiling vlesscore.dll for Windows x86_64"
 pushd "${CORE_DIR}" >/dev/null

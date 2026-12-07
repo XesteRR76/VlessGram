@@ -4,6 +4,7 @@ $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $CoreDir = Join-Path $RootDir "core"
 $OutDir = if ($args.Count -ge 1) { $args[0] } else { Join-Path $CoreDir "prebuilt\windows-x64" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$OutDir = (Resolve-Path $OutDir).Path
 
 $OutDll = Join-Path $OutDir "vlesscore.dll"
 $OutDef = Join-Path $OutDir "vlesscore.def"

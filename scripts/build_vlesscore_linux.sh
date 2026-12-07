@@ -4,9 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CORE_DIR="${ROOT_DIR}/core"
 OUT_DIR="${1:-${CORE_DIR}/prebuilt/linux-x64}"
-OUT_SO="${OUT_DIR}/libvlesscore.so"
-
 mkdir -p "${OUT_DIR}"
+OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
+OUT_SO="${OUT_DIR}/libvlesscore.so"
 
 echo "==> Building libvlesscore.so for Linux x86_64"
 pushd "${CORE_DIR}" >/dev/null
