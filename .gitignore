@@ -32,4 +32,5 @@ google-services.json
 # Test runtime artifacts
 tests/**/tmp/
 tests/**/certs/
+tests/network/docker/bin/
 *.log
