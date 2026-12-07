@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=VlessGram
+Comment=Unofficial Telegram Desktop client with native embedded VLESS transport
+TryExec=vlessgram
+Exec=/usr/bin/vlessgram -- %u
+Icon=org.vlessgram.desktop
+Terminal=false
+StartupWMClass=VlessGram
+Type=Application
+Categories=Chat;Network;InstantMessaging;Qt;
+MimeType=x-scheme-handler/tg;x-scheme-handler/tonsite;x-scheme-handler/vless;
+Keywords=tg;telegram;vless;xray;proxy;messenger;
+SingleMainWindow=true
+X-GNOME-UsesNotifications=true

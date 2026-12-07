@@ -1,0 +1,121 @@
+# Maintainer: VlessGram Project <https://github.com/XesteRR76/VlessGram>
+
+pkgname=vlessgram-desktop
+pkgver=7.5.1
+pkgrel=1
+pkgdesc="Unofficial Telegram Desktop client with native in-process Xray-core VLESS support"
+arch=('x86_64')
+url="https://github.com/XesteRR76/VlessGram"
+license=('GPL-3.0-or-later' 'MPL-2.0')
+depends=(
+  'dbus'
+  'fontconfig'
+  'freetype2'
+  'glib2'
+  'glibc'
+  'hicolor-icon-theme'
+  'libglvnd'
+  'libx11'
+  'libxcb'
+  'wayland'
+)
+optdepends=(
+  'qt6-wayland: enhanced Wayland compositor integration (niri/wlroots)'
+  'xdg-desktop-portal: native file chooser and screenshot portals'
+)
+provides=('vlessgram')
+conflicts=('vlessgram')
+# Go c-shared libraries (libvlesscore.so) must not be re-stripped by binutils strip.
+options=('!strip' '!debug')
+
+_repo_root() {
+  if [[ -n "${VLESSGRAM_ROOT:-}" && -d "${VLESSGRAM_ROOT}/core" ]]; then
+    printf '%s\n' "${VLESSGRAM_ROOT}"
+  elif [[ -d "${startdir}/../../core" ]]; then
+    (cd "${startdir}/../.." && pwd)
+  else
+    printf '%s\n' "${srcdir}/VlessGram"
+  fi
+}
+
+prepare() {
+  if [[ -n "${VLESSGRAM_PREBUILT_DIR:-}" ]]; then
+    if [[ ! -f "${VLESSGRAM_PREBUILT_DIR}/Telegram" ]]; then
+      echo "ERROR: Missing prebuilt binary ${VLESSGRAM_PREBUILT_DIR}/Telegram" >&2
+      return 1
+    fi
+    if [[ ! -f "${VLESSGRAM_PREBUILT_DIR}/libvlesscore.so" ]]; then
+      echo "ERROR: Missing prebuilt library ${VLESSGRAM_PREBUILT_DIR}/libvlesscore.so" >&2
+      return 1
+    fi
+  fi
+}
+
+build() {
+  if [[ -n "${VLESSGRAM_PREBUILT_DIR:-}" ]]; then
+    echo "==> Packaging prebuilt VlessGram binaries from ${VLESSGRAM_PREBUILT_DIR}"
+    return 0
+  fi
+
+  local root
+  root="$(_repo_root)"
+  if [[ ! -d "${root}/core" || ! -d "${root}/desktop" ]]; then
+    echo "ERROR: VlessGram source tree not found. Set VLESSGRAM_ROOT or VLESSGRAM_PREBUILT_DIR." >&2
+    return 1
+  fi
+
+  echo "==> Building libvlesscore.so from ${root}/core"
+  "${root}/scripts/build_vlesscore_linux.sh" "${srcdir}/vlesscore-out"
+
+  local api_flags=()
+  if [[ -n "${TDESKTOP_API_ID:-}" && -n "${TDESKTOP_API_HASH:-}" ]]; then
+    api_flags+=(-DTDESKTOP_API_ID="${TDESKTOP_API_ID}" -DTDESKTOP_API_HASH="${TDESKTOP_API_HASH}")
+  else
+    api_flags+=(-DTDESKTOP_API_TEST=ON)
+  fi
+
+  echo "==> Configuring VlessGram Desktop (native Arch Linux build)"
+  cmake -G Ninja -B "${srcdir}/tdesktop-build" -S "${root}/desktop" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DDESKTOP_APP_DISABLE_AUTOUPDATE=ON \
+    -DVLESSCORE_LIB="${srcdir}/vlesscore-out/libvlesscore.so" \
+    -DVLESSCORE_INCLUDE_DIR="${root}/core/include" \
+    "${api_flags[@]}"
+  cmake --build "${srcdir}/tdesktop-build" --parallel
+}
+
+package() {
+  local root bin_src so_src desktop_src
+  root="$(_repo_root)"
+
+  if [[ -n "${VLESSGRAM_PREBUILT_DIR:-}" ]]; then
+    bin_src="${VLESSGRAM_PREBUILT_DIR}/Telegram"
+    so_src="${VLESSGRAM_PREBUILT_DIR}/libvlesscore.so"
+  else
+    bin_src="${srcdir}/tdesktop-build/bin/Telegram"
+    [[ -f "${bin_src}" ]] || bin_src="${srcdir}/tdesktop-build/Telegram"
+    so_src="${srcdir}/vlesscore-out/libvlesscore.so"
+  fi
+
+  desktop_src="${root}/desktop"
+
+  install -Dm755 "${bin_src}" "${pkgdir}/usr/lib/vlessgram/Telegram"
+  install -Dm755 "${so_src}" "${pkgdir}/usr/lib/vlessgram/libvlesscore.so"
+  install -Dm755 "${startdir}/vlessgram-launcher.sh" "${pkgdir}/usr/bin/vlessgram"
+  install -Dm644 "${startdir}/vlessgram.desktop" "${pkgdir}/usr/share/applications/org.vlessgram.desktop.desktop"
+
+  local size icon_file
+  for size in 16 32 48 64 128 256 512; do
+    icon_file="${desktop_src}/Telegram/Resources/art/icon${size}.png"
+    if [[ -f "${icon_file}" ]]; then
+      install -Dm644 "${icon_file}" "${pkgdir}/usr/share/icons/hicolor/${size}x${size}/apps/org.vlessgram.desktop.png"
+    fi
+  done
+
+  if [[ -f "${desktop_src}/LICENSE" ]]; then
+    install -Dm644 "${desktop_src}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  fi
+  if [[ -f "${desktop_src}/LEGAL" ]]; then
+    install -Dm644 "${desktop_src}/LEGAL" "${pkgdir}/usr/share/licenses/${pkgname}/LEGAL"
+  fi
+}

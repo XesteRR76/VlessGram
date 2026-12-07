@@ -2,6 +2,8 @@
 *.so
 *.dll
 *.dylib
+*.lib
+*.def
 *.a
 *.o
 *.obj
@@ -13,6 +15,7 @@
 *.zip
 core/build/
 core/bin/
+core/prebuilt/
 build/
 out/
 dist/
