@@ -4,12 +4,14 @@ on:
   push:
     branches: [main]
     paths:
+      - 'android'
       - 'android/**'
       - 'core/**'
       - 'scripts/build_vlesscore_android.sh'
       - '.github/workflows/android-build.yml'
   pull_request:
     paths:
+      - 'android'
       - 'android/**'
       - 'core/**'
       - 'scripts/build_vlesscore_android.sh'

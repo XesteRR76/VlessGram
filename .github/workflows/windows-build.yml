@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'desktop'
       - 'desktop/**'
       - 'core/**'
       - 'packaging/windows/**'
@@ -11,6 +12,7 @@ on:
       - '.github/workflows/windows-build.yml'
   pull_request:
     paths:
+      - 'desktop'
       - 'desktop/**'
       - 'core/**'
       - 'packaging/windows/**'
@@ -122,10 +124,11 @@ jobs:
           echo "CACHE_KEY=$(sha256sum /tmp/CACHE_KEY.txt | awk '{ print $1 }')" >> "$GITHUB_ENV"
 
       - name: MSVC Native Tools Command Prompt
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: Eden-CI/msvc-dev-cmd@master
         with:
           arch: x64
           sdk: ${{ env.SDK }}
+          toolset: '14.44'
 
       - name: Configure NuGet sources
         run: |
