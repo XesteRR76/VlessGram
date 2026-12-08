@@ -136,14 +136,16 @@ jobs:
           nuget sources Add -Source https://api.nuget.org/v3/index.json & exit 0
 
       - name: Restore ThirdParty cache
-        uses: actions/cache@v4
+        id: cache_third_party
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.ThirdPartyPath }}
           key: Windows-x64-third-party-${{ env.CACHE_KEY }}
           restore-keys: Windows-x64-third-party-
 
       - name: Restore Libraries cache
-        uses: actions/cache@v4
+        id: cache_libs
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.LibrariesPath }}
           key: Windows-x64-libs-${{ env.CACHE_KEY }}
@@ -152,6 +154,7 @@ jobs:
       - name: Prepare tdesktop Windows Release libraries
         run: |
           set CARGO_INCREMENTAL=0
+          set SKIP_DUMPSYMS=1
           C:\TBuild\VlessGram\desktop\Telegram\build\prepare\win.bat silent
 
       - name: Generate MSVC import library vlesscore.lib
@@ -167,6 +170,20 @@ jobs:
         shell: bash
         run: |
           bash "/c/TBuild/VlessGram/desktop/Telegram/build/prune_libraries.sh" "/c/TBuild/VlessGram/Libraries/win64" tdesktop_rust/out -name '*.lib' -o -name '*.a' -o -name '*.exe' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' -o -name '*.cmake' -o -name '*.pc' -o -path '*/include/*' -o -path '*/objects-*' -o -path '*/cache_keys/*' -o -path '*/patches/*' -o -path '*/nv-codec-headers/*' -o -path '*/src/wallet_engine/*'
+
+      - name: Save ThirdParty cache
+        if: steps.cache_third_party.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.ThirdPartyPath }}
+          key: Windows-x64-third-party-${{ env.CACHE_KEY }}
+
+      - name: Save Libraries cache
+        if: steps.cache_libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: Windows-x64-libs-${{ env.CACHE_KEY }}
 
       - name: Resolve Telegram API build flags
         shell: bash
