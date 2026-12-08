@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'desktop'
       - 'desktop/**'
       - 'core/**'
       - 'packaging/arch/**'
@@ -12,6 +13,7 @@ on:
       - '.github/workflows/linux-build.yml'
   pull_request:
     paths:
+      - 'desktop'
       - 'desktop/**'
       - 'core/**'
       - 'packaging/arch/**'
@@ -72,7 +74,7 @@ jobs:
 
       - name: Restore centos_env Docker cache
         id: cache-libs
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ${{ runner.temp }}/.buildx-cache
@@ -87,7 +89,7 @@ jobs:
           load: true
           tags: ${{ env.IMAGE_TAG }}
           cache-from: type=local,src=${{ runner.temp }}/.buildx-cache
-          cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=max
+          cache-to: type=local,dest=${{ runner.temp }}/.buildx-cache-new,mode=min
 
       - name: Rotate buildx cache directory
         run: |
@@ -95,6 +97,14 @@ jobs:
           if [[ -d "${{ runner.temp }}/.buildx-cache-new" ]]; then
             mv "${{ runner.temp }}/.buildx-cache-new" "${{ runner.temp }}/.buildx-cache"
           fi
+
+      - name: Save centos_env Docker cache
+        if: steps.cache-libs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/.buildx-cache
+          key: Linux-vlessgram-centos-${{ hashFiles('desktop/Telegram/build/docker/centos_env/**') }}
 
       - name: Build libvlesscore.so inside Rocky Linux 8 centos_env (glibc 2.28 compatible)
         run: |
@@ -120,7 +130,7 @@ jobs:
 
       - name: Restore ccache for tdesktop
         id: cache-tdesktop
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.CCACHE_DIR }}
           key: Linux-tdesktop-${{ github.sha }}
@@ -152,6 +162,7 @@ jobs:
             -v "${PWD}/desktop:/usr/src/tdesktop" \
             -v "${CCACHE_DIR}:/var/cache/ccache" \
             -e CONFIG=Release \
+            -e KEEP_GOING=1 \
             -e CCACHE_SLOPPINESS=pch_defines,time_macros \
             "${{ env.IMAGE_TAG }}" \
             env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
@@ -166,6 +177,13 @@ jobs:
           test -x desktop/out/Release/Telegram
           readelf -d desktop/out/Release/Telegram | grep -E 'NEEDED|RUNPATH|RPATH'
           ls -lh desktop/out/Release/Telegram
+
+      - name: Save ccache for tdesktop
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: Linux-tdesktop-${{ github.sha }}
 
       - name: Build Linux AppImage
         run: |
