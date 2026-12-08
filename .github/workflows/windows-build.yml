@@ -209,6 +209,7 @@ jobs:
         run: |
           cd /d C:\TBuild\VlessGram\desktop\Telegram
           call configure.bat ^
+          -G "Ninja Multi-Config" ^
           %TDESKTOP_BUILD_API% ^
           -D CMAKE_CONFIGURATION_TYPES=Release ^
           -D CMAKE_COMPILE_WARNING_AS_ERROR=OFF ^
