@@ -340,9 +340,19 @@ func (e *Engine) Connect(targetHost string, targetPort uint16, overrideConfig st
 	errTracker := &errorFeedback{}
 	dialCtx = session.TrackedConnectionError(dialCtx, errTracker)
 	dialCtx = session.SetForcedOutboundTagToContext(dialCtx, outboundTag)
-	_ = dialTimeout
+	dialTimer := time.AfterFunc(dialTimeout, cancel)
 
 	netConn, err := core.Dial(dialCtx, inst, dest)
+	if !dialTimer.Stop() {
+		cancel()
+		if netConn != nil {
+			_ = netConn.Close()
+			netConn = nil
+		}
+		if err == nil {
+			err = context.DeadlineExceeded
+		}
+	}
 	if err != nil {
 		cancel()
 		if cleanupTag != "" {
