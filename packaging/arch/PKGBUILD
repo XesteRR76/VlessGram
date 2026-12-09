@@ -8,6 +8,7 @@ arch=('x86_64')
 url="https://github.com/XesteRR76/VlessGram"
 license=('GPL-3.0-or-later' 'MPL-2.0')
 depends=(
+  'cairo'
   'dbus'
   'fontconfig'
   'freetype2'
@@ -17,6 +18,7 @@ depends=(
   'libglvnd'
   'libx11'
   'libxcb'
+  'pango'
   'wayland'
 )
 optdepends=(
